@@ -1,0 +1,10 @@
+include "maze.cfs";
+
+move();
+if ( canMove() ) {
+    turnLeft();
+} else {
+    turnRight();
+}
+println( "finished" );
+cliExit( 3 );
