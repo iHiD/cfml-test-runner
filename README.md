@@ -54,6 +54,8 @@ The program's output, error output and exit code are BoxLang's own.
 The script keeps a BoxLang home directory in `<program-dir>/.boxlang`, so BoxLang compiles the program on the first run and reuses the compiled classes on later runs.
 `bin/run-program-tests.sh` tests the script with the program in `program-tests/maze`, and `bin/run-tests-in-docker.sh` runs it after the golden tests.
 
+`bin/run-program.sh` starts by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test` and `programs.stdout`, separated by tabs.
+
 [test-runners]: https://github.com/exercism/docs/tree/main/building/tooling/test-runners
 [golden]: https://ro-che.info/articles/2017-12-04-golden-tests
 [exercism]: https://exercism.io
