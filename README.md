@@ -54,7 +54,30 @@ The program's output, error output and exit code are BoxLang's own.
 The script keeps a BoxLang home directory in `<program-dir>/.boxlang`, so BoxLang compiles the program on the first run and reuses the compiled classes on later runs.
 `bin/run-program-tests.sh` tests the script with the program in `program-tests/maze`, and `bin/run-tests-in-docker.sh` runs it after the golden tests.
 
-`bin/run-program.sh` starts by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test` and `programs.stdout`, separated by tabs.
+`bin/run-program.sh` starts by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `programs.stdout` and one feature for each file in `bin/worlds/`, separated by tabs.
+A file named `executed_lines.bxs` adds `programs.executed_lines`.
+
+The script runs `bin/run-program.bxs`, which loads each file in `bin/worlds/` and then includes `main.cfs`.
+Before the include, it registers an interceptor for BoxLang's `onParse` event, which BoxLang announces after it parses a file and before it compiles it.
+The interceptor passes the parsed tree of `main.cfs` to each feature that changes it.
+If a change fails, BoxLang compiles the student's code as it is.
+BoxLang keeps the compiled class in `<program-dir>/.boxlang`, and every run registers the interceptor, so the cached class is always the changed one.
+
+### Executed lines
+
+`bin/worlds/executed_lines.bxs` puts a call before each statement of `main.cfs`, and a call after each statement that sets a variable.
+Every inserted node takes the position of the statement it traces, so no line moves in errors or in the lines of the world's calls.
+
+- Each statement sends `@line_started`, and the program sends a line once when several statements on it run one after another.
+  A `while`, `do` or `for` line is sent each time its condition is checked, and a `for ( x in list )` line each time the loop goes round.
+- An assignment (`x = 1`, `x += 1`, `var x = 1`, `s.b = 2`, `arr[ 1 ] = 3`) and `x++` send `@variable_changed` for the variable, after the statement.
+  A method call such as `names.append( "b" )`, or a function call that passes a variable such as `arrayAppend( names, "b" )`, sends the variable if its value changed.
+- A function's parameters are sent on the line of its declaration.
+  When `walked = walk( 2 )` is on line 12, the change arrives after `walk`'s lines and names line 12.
+- Values are text: strings in quotes, arrays as `[1, 2]`, structs as `{A: 1}` (CFML keeps unquoted keys in capitals), functions as `function`, and at most 200 characters.
+- After 10,000 lines the program sends `@lines_stopped` and no more lines or variables.
+
+`bin/run-program-tests.sh` checks the events of the program in `program-tests/lines`, whose expected events are in `expected-calls.txt` there.
 
 [test-runners]: https://github.com/exercism/docs/tree/main/building/tooling/test-runners
 [golden]: https://ro-che.info/articles/2017-12-04-golden-tests

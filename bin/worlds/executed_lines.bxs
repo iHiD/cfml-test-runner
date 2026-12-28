@@ -1,0 +1,330 @@
+/**
+ * programs.executed_lines
+ *
+ * Changes main.cfs's parsed tree so that the program sends @line_started before each
+ * statement and @variable_changed for each variable a statement set. For example
+ * `y = double( x ) + 2;` on line 7 runs as
+ * `__worldsLine( 7 ); y = double( x ) + 2; __worldsSet( 7, "y", y ?: nullValue() );`.
+ * Every inserted node takes the position of the statement it traces, so no line moves
+ * in errors or in the callStackGet() that Interop.cfc reads.
+ */
+variables.__worldsTrace = { lines: 0, limit: 10000, stopped: false, values: {} };
+
+// Sends that a line is about to run. A second event for the same line, with nothing
+// between them, is dropped: the statement and its loop condition both call this.
+function __worldsLine( required numeric line ) {
+    var trace = variables.__worldsTrace;
+    if ( trace.stopped || variables.__worldsLastLine == line ) {
+        return;
+    }
+    trace.lines++;
+    if ( trace.lines > trace.limit ) {
+        trace.stopped = true;
+        __worldsSend( "@lines_stopped", line );
+        return;
+    }
+    __worldsSend( "@line_started", line );
+}
+
+// Sends a variable that a line set.
+function __worldsSet( required numeric line, required string name, value ) {
+    var trace = variables.__worldsTrace;
+    if ( trace.stopped ) {
+        return;
+    }
+    var shown = __worldsFormat( arguments.value ?: nullValue() );
+    trace.values[ name ] = shown;
+    __worldsSend( "@variable_changed", line, name, shown );
+}
+
+// Sends a variable that a line may have changed, such as the array in `arr.append( 3 )`,
+// if its value differs from the last one sent for that name.
+function __worldsTouch( required numeric line, required string name, value ) {
+    var trace = variables.__worldsTrace;
+    if ( trace.stopped ) {
+        return;
+    }
+    var shown = __worldsFormat( arguments.value ?: nullValue() );
+    if ( ( trace.values[ name ] ?: nullValue() ) == shown ) {
+        return;
+    }
+    trace.values[ name ] = shown;
+    __worldsSend( "@variable_changed", line, name, shown );
+}
+
+// Runs in a loop's condition, so the loop's line is sent each time the condition is checked.
+// A for loop also sends its counter when it has changed.
+function __worldsLoop( required numeric line, string name, value ) {
+    __worldsLine( line );
+    if ( !isNull( arguments.name ) ) {
+        __worldsTouch( line, name, arguments.value ?: nullValue() );
+    }
+    return true;
+}
+
+// Shows a value as text: strings in quotes, arrays as [1, 2], structs as {key: value}.
+function __worldsFormat( value, numeric depth = 0 ) {
+    var shown = __worldsShow( arguments.value ?: nullValue(), depth );
+    return shown.len() > 200 ? shown.left( 197 ) & "..." : shown;
+}
+
+function __worldsShow( value, numeric depth = 0 ) {
+    if ( isNull( arguments.value ) ) {
+        return "null";
+    }
+    var v = arguments.value;
+    if ( v instanceof "java.lang.String" ) {
+        return '"' & v & '"';
+    }
+    if ( v instanceof "java.lang.Boolean" ) {
+        return v ? "true" : "false";
+    }
+    if ( isCustomFunction( v ) || isClosure( v ) ) {
+        return "function";
+    }
+    if ( isArray( v ) ) {
+        if ( depth >= 3 ) {
+            return "[...]";
+        }
+        var items = [];
+        for ( var item in v ) {
+            items.append( __worldsShow( item ?: nullValue(), depth + 1 ) );
+        }
+        return "[" & items.toList( ", " ) & "]";
+    }
+    if ( isStruct( v ) && !isObject( v ) ) {
+        if ( depth >= 3 ) {
+            return "{...}";
+        }
+        var pairs = [];
+        for ( var key in v ) {
+            pairs.append( key & ": " & __worldsShow( v[ key ] ?: nullValue(), depth + 1 ) );
+        }
+        return "{" & pairs.toList( ", " ) & "}";
+    }
+    if ( isSimpleValue( v ) ) {
+        return toString( v );
+    }
+    return v.getClass().getSimpleName();
+}
+
+variables.__worldsLinesParser = new java:ortus.boxlang.compiler.parser.Parser();
+variables.__worldsScopes = "variables,local,arguments,this,request";
+
+// Parses one statement or expression, and gives it and everything in it the position of the
+// node it stands beside.
+function __worldsNode( required string code, required position, boolean expression = false ) {
+    var parser = variables.__worldsLinesParser;
+    var node = expression ? parser.parseExpression( code ).getRoot() : parser.parseStatement( code ).getRoot();
+    node.setPosition( position );
+    for ( var descendant in node.getDescendants() ) {
+        descendant.setPosition( position );
+    }
+    return node;
+}
+
+// A Java list of nodes, for the tree's setters. A BoxLang array can hold a node made with
+// `new java:` in a wrapper that the setters can't take, and a Java method call unwraps it.
+function __worldsJavaList( nodes ) {
+    var list = createObject( "java", "java.util.ArrayList" ).init();
+    for ( var node in nodes ) {
+        list.add( node );
+    }
+    return list;
+}
+
+function __worldsLineOf( node ) {
+    return isNull( node.getPosition() ) ? 0 : node.getPosition().getStart().getLine();
+}
+
+// The variable an assignment target or a receiver names, and the code that reads it:
+// `arr[ 1 ]` and `arr.size` give arr, and `variables.total` gives total.
+function __worldsTarget( expression ) {
+    var e = expression;
+    while ( e instanceof "ortus.boxlang.compiler.ast.expression.BoxAccess" ) {
+        var context = e.getContext();
+        if ( context instanceof "ortus.boxlang.compiler.ast.expression.BoxScope"
+            && e instanceof "ortus.boxlang.compiler.ast.expression.BoxDotAccess"
+            && e.getAccess() instanceof "ortus.boxlang.compiler.ast.expression.BoxIdentifier" ) {
+            var scoped = e.getAccess().getName();
+            return { name: scoped, code: context.getName() & "." & scoped };
+        }
+        e = context;
+    }
+    if ( e instanceof "ortus.boxlang.compiler.ast.expression.BoxIdentifier" && !listFindNoCase( variables.__worldsScopes, e.getName() ) ) {
+        return { name: e.getName(), code: e.getName() };
+    }
+    return nullValue();
+}
+
+// The calls that send what a statement changed, to go after it.
+function __worldsReports( statement, numeric line ) {
+    var reports = [];
+    if ( !( statement instanceof "ortus.boxlang.compiler.ast.statement.BoxExpressionStatement" ) ) {
+        return reports;
+    }
+    var e = statement.getExpression();
+    var report = ( kind, target ) => {
+        if ( !isNull( target ) ) {
+            reports.append( __worldsNode( "__worlds#kind#( #line#, ""#target.name#"", #target.code# ?: nullValue() );", statement.getPosition() ) );
+        }
+    };
+    if ( e instanceof "ortus.boxlang.compiler.ast.expression.BoxAssignment" ) {
+        // `a = b = 1` sets both.
+        while ( e instanceof "ortus.boxlang.compiler.ast.expression.BoxAssignment" ) {
+            report( "Set", __worldsTarget( e.getLeft() ) );
+            e = e.getRight();
+        }
+    } else if ( e instanceof "ortus.boxlang.compiler.ast.expression.BoxUnaryOperation" && reFind( "PlusPlus|MinusMinus", e.getOperator().toString() ) ) {
+        report( "Set", __worldsTarget( e.getExpr() ) );
+    } else if ( e instanceof "ortus.boxlang.compiler.ast.expression.BoxMethodInvocation" ) {
+        report( "Touch", __worldsTarget( e.getObj() ) );
+    } else if ( e instanceof "ortus.boxlang.compiler.ast.expression.BoxFunctionInvocation" && !e.getName().startsWith( "__worlds" ) ) {
+        // A function such as arrayAppend( arr, 3 ) can change the variables passed to it.
+        for ( var argument in e.getArguments() ) {
+            if ( argument.getValue() instanceof "ortus.boxlang.compiler.ast.expression.BoxIdentifier" ) {
+                report( "Touch", __worldsTarget( argument.getValue() ) );
+            }
+        }
+    }
+    return reports;
+}
+
+// Puts a line call before each statement in a list, and the reports of what it changed after it.
+function __worldsTraceList( statements ) {
+    var traced = [];
+    if ( isNull( statements ) ) {
+        return traced;
+    }
+    for ( var statement in statements ) {
+        var line = __worldsLineOf( statement );
+        var untraced = line == 0
+            || statement instanceof "ortus.boxlang.compiler.ast.statement.BoxFunctionDeclaration"
+            || statement instanceof "ortus.boxlang.compiler.ast.statement.BoxStatementBlock"
+            || statement instanceof "ortus.boxlang.compiler.ast.statement.BoxEmptyStatement"
+            || statement instanceof "ortus.boxlang.compiler.ast.statement.BoxImport"
+            // The include of the world's library runs before the program has connected.
+            || statement instanceof "ortus.boxlang.compiler.ast.statement.component.BoxComponent" && statement.getName() == "include";
+        if ( !untraced ) {
+            traced.append( __worldsNode( "__worldsLine( #line# );", statement.getPosition() ) );
+        }
+        traced.append( statement );
+        if ( line > 0 ) {
+            traced.append( __worldsReports( statement, line ), true );
+        }
+    }
+    return __worldsJavaList( traced );
+}
+
+// Turns a single statement, such as the body of `if ( x ) move();`, into a traced block.
+function __worldsTraceBody( body, array before = [] ) {
+    if ( isNull( body ) ) {
+        return nullValue();
+    }
+    var block = body;
+    if ( !( body instanceof "ortus.boxlang.compiler.ast.statement.BoxStatementBlock" ) ) {
+        block = new java:ortus.boxlang.compiler.ast.statement.BoxStatementBlock( createObject( "java", "java.util.ArrayList" ).init(), body.getPosition(), body.getSourceText() );
+        block.setBody( __worldsTraceList( [ body ] ) );
+    }
+    if ( before.len() ) {
+        var statements = [];
+        statements.append( before, true );
+        statements.append( block.getBody(), true );
+        block.setBody( __worldsJavaList( statements ) );
+    }
+    return block;
+}
+
+// The calls that send a function's parameters, on the line of its declaration.
+function __worldsParameters( declaration ) {
+    var line = __worldsLineOf( declaration );
+    var reports = [];
+    for ( var parameter in declaration.getArgs() ) {
+        var name = parameter.getName();
+        reports.append( __worldsNode( "__worldsSet( #line#, ""#name#"", arguments[ ""#name#"" ] ?: nullValue() );", declaration.getPosition() ) );
+    }
+    return reports;
+}
+
+function __worldsLoopCondition( loop, condition, numeric line, target ) {
+    var call = isNull( target )
+        ? "__worldsLoop( #line# )"
+        : "__worldsLoop( #line#, ""#target.name#"", #target.code# ?: nullValue() )";
+    if ( isNull( condition ) ) {
+        return nullValue();
+    }
+    var wrapped = __worldsNode( "#call# && true", loop.getPosition(), true );
+    wrapped.setRight( condition );
+    return wrapped;
+}
+
+// Instruments a node's children first, then the node's own statement lists, so that no
+// inserted call is instrumented itself.
+function __worldsInstrumentLines( node ) {
+    for ( var child in node.getChildren() ) {
+        if ( !isNull( child ) ) {
+            __worldsInstrumentLines( child );
+        }
+    }
+    var n = node;
+    var line = __worldsLineOf( n );
+    if ( n instanceof "ortus.boxlang.compiler.ast.BoxScript" ) {
+        n.setStatements( __worldsTraceList( n.getStatements() ) );
+    } else if ( n instanceof "ortus.boxlang.compiler.ast.statement.BoxStatementBlock" ) {
+        n.setBody( __worldsTraceList( n.getBody() ) );
+    } else if ( n instanceof "ortus.boxlang.compiler.ast.statement.BoxFunctionDeclaration" ) {
+        var body = __worldsParameters( n );
+        body.append( __worldsTraceList( n.getBody() ), true );
+        n.setBody( __worldsJavaList( body ) );
+    } else if ( n instanceof "ortus.boxlang.compiler.ast.expression.BoxClosure" || n instanceof "ortus.boxlang.compiler.ast.expression.BoxLambda" ) {
+        var body = n.getBody();
+        // `( x ) => x * 2` gives its expression's value, so it becomes `{ __worldsLine( 2 ); return x * 2; }`.
+        if ( body instanceof "ortus.boxlang.compiler.ast.statement.BoxExpressionStatement" ) {
+            var returned = new java:ortus.boxlang.compiler.ast.statement.BoxReturn( body.getExpression(), body.getPosition(), body.getSourceText() );
+            body = __worldsTraceBody( returned );
+        }
+        n.setBody( __worldsTraceBody( body, __worldsParameters( n ) ) );
+    } else if ( n instanceof "ortus.boxlang.compiler.ast.statement.BoxIfElse" ) {
+        n.setThenBody( __worldsTraceBody( n.getThenBody() ) );
+        n.setElseBody( __worldsTraceBody( n.getElseBody() ) );
+    } else if ( n instanceof "ortus.boxlang.compiler.ast.statement.BoxWhile" ) {
+        n.setCondition( __worldsLoopCondition( n, n.getCondition(), line, nullValue() ) );
+        n.setBody( __worldsTraceBody( n.getBody() ) );
+    } else if ( n instanceof "ortus.boxlang.compiler.ast.statement.BoxDo" ) {
+        n.setCondition( __worldsLoopCondition( n, n.getCondition(), __worldsLineOf( n.getCondition() ), nullValue() ) );
+        n.setBody( __worldsTraceBody( n.getBody() ) );
+    } else if ( n instanceof "ortus.boxlang.compiler.ast.statement.BoxForIndex" ) {
+        var counter = nullValue();
+        if ( n.getInitializer() instanceof "ortus.boxlang.compiler.ast.expression.BoxAssignment" ) {
+            counter = __worldsTarget( n.getInitializer().getLeft() );
+        }
+        if ( isNull( n.getCondition() ) ) {
+            n.setBody( __worldsTraceBody( n.getBody() ) );
+        } else {
+            n.setCondition( __worldsLoopCondition( n, n.getCondition(), line, counter ?: nullValue() ) );
+            n.setBody( __worldsTraceBody( n.getBody() ) );
+        }
+    } else if ( n instanceof "ortus.boxlang.compiler.ast.statement.BoxForIn" ) {
+        var item = __worldsTarget( n.getVariable() );
+        var before = [];
+        if ( !isNull( item ) ) {
+            before.append( __worldsNode( "__worldsLoop( #line#, ""#item.name#"", #item.code# ?: nullValue() );", n.getPosition() ) );
+        } else {
+            before.append( __worldsNode( "__worldsLoop( #line# );", n.getPosition() ) );
+        }
+        n.setBody( __worldsTraceBody( n.getBody(), before ) );
+    } else if ( n instanceof "ortus.boxlang.compiler.ast.statement.BoxSwitchCase" ) {
+        n.setBody( __worldsTraceList( n.getBody() ) );
+    } else if ( n instanceof "ortus.boxlang.compiler.ast.statement.BoxTry" ) {
+        n.setTryBody( __worldsTraceList( n.getTryBody() ) );
+        if ( !isNull( n.getFinallyBody() ) ) {
+            n.setFinallyBody( __worldsTraceList( n.getFinallyBody() ) );
+        }
+    } else if ( n instanceof "ortus.boxlang.compiler.ast.statement.BoxTryCatch" ) {
+        n.setCatchBody( __worldsTraceList( n.getCatchBody() ) );
+    } else if ( n instanceof "ortus.boxlang.compiler.ast.statement.component.BoxComponent" && !isNull( n.getBody() ) ) {
+        n.setBody( __worldsTraceList( n.getBody() ) );
+    }
+}
+
+variables.__worldsInstrumenters.append( __worldsInstrumentLines );

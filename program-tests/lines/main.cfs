@@ -1,0 +1,25 @@
+include "maze.cfs";
+
+function walk( steps ) {
+    var done = 0;
+    while ( done < steps && canMove() ) {
+        move(); move();
+        done += 1;
+    }
+    return done;
+}
+
+walked = walk( 1 );
+names = [ "a" ];
+names.append( "b" );
+for ( i = 1; i <= 2; i++ ) {
+    total = i * 2;
+}
+for ( n in names ) turnLeft();
+if ( walked > 5 ) turnLeft(); else if ( walked > 0 ) turnRight();
+double = ( x ) => x * 2;
+d = double( 4 );
+s = { a: 1 };
+s.b = "two";
+k = 0;
+k++;

@@ -12,11 +12,15 @@
 
 set -uo pipefail
 
-# bin/run-program.sh writes to the program's folder, so the tests run a copy
-program_dir="$(mktemp -d)"
-cp program-tests/maze/* "${program_dir}"
+# bin/run-program.sh writes to the program's folder, so the tests run a copy.
+# Each program in program-tests/ uses the maze world's library.
+function use_program {
+  program_dir="$(mktemp -d)"
+  cp program-tests/maze/Interop.cfc program-tests/maze/maze.cfs "program-tests/${1}/main.cfs" "${program_dir}"
+}
+use_program maze
 # bin/run-program.sh sends this line before the program starts.
-launched=$'@launched\ttests.results_per_test\tprograms.stdout\n'
+launched=$'@launched\ttests.results_per_test\tprograms.stdout\tprograms.executed_lines\n'
 exit_code=0
 
 # Runs the program, answers each call with the next argument (or "ok" once
@@ -57,19 +61,24 @@ function check {
 }
 
 check "calls carry their lines and replies reach the program" \
-  "${launched}"$'program_started\t1\nmove\t3\ncan_move\t4\nturn_left\t5\n' "finished" 3 \
+  "${launched}"$'program_started\t1\n@line_started\t3\nmove\t3\n@line_started\t4\ncan_move\t4\n@line_started\t5\nturn_left\t5\n@line_started\t9\n@line_started\t10\n' "finished" 3 \
   'ok' 'ok' 'ok\ttrue' 'ok'
 
 check "a false reply takes the other branch" \
-  "${launched}"$'program_started\t1\nmove\t3\ncan_move\t4\nturn_right\t7\n' "finished" 3 \
+  "${launched}"$'program_started\t1\n@line_started\t3\nmove\t3\n@line_started\t4\ncan_move\t4\n@line_started\t7\nturn_right\t7\n@line_started\t9\n@line_started\t10\n' "finished" 3 \
   'ok' 'ok' 'ok\tfalse' 'ok'
 
 check "an error reply stops the program with exit code 1" \
-  "${launched}"$'program_started\t1\nmove\t3\n' "" 1 \
+  "${launched}"$'program_started\t1\n@line_started\t3\nmove\t3\n' "" 1 \
   'ok' 'error\tYou walked into a wall'
 
 check "a done reply stops the program with exit code 0" \
-  "${launched}"$'program_started\t1\nmove\t3\n' "" 0 \
+  "${launched}"$'program_started\t1\n@line_started\t3\nmove\t3\n' "" 0 \
   'ok' 'done'
+
+use_program lines
+check "lines and the variables they set are sent in order" \
+  "${launched}$(cat program-tests/lines/expected-calls.txt)"$'\n' "" 0 \
+  'ok' 'ok\ttrue'
 
 exit ${exit_code}
