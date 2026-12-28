@@ -12,11 +12,15 @@
 
 set -uo pipefail
 
-# bin/run-program.sh writes to the program's folder, so the tests run a copy
-program_dir="$(mktemp -d)"
-cp program-tests/maze/* "${program_dir}"
+# bin/run-program.sh writes to the program's folder, so the tests run a copy.
+# Each program in program-tests/ uses the maze world's library.
+function use_program {
+  program_dir="$(mktemp -d)"
+  cp program-tests/maze/Interop.cfc program-tests/maze/maze.cfs "program-tests/${1}/main.cfs" "${program_dir}"
+}
+use_program maze
 # bin/run-program.sh sends this line before the program starts.
-launched=$'@launched\ttests.results_per_test\tprograms.stdout\n'
+launched=$'@launched\ttests.results_per_test\tprograms.stdout\tprograms.stdout_per_line\n'
 exit_code=0
 
 # Runs the program, answers each call with the next argument (or "ok" once
@@ -57,11 +61,11 @@ function check {
 }
 
 check "calls carry their lines and replies reach the program" \
-  "${launched}"$'program_started\t1\nmove\t3\ncan_move\t4\nturn_left\t5\n' "finished" 3 \
+  "${launched}"$'program_started\t1\nmove\t3\ncan_move\t4\nturn_left\t5\n@stdout_written\t9\tfinished\\n\n' "" 3 \
   'ok' 'ok' 'ok\ttrue' 'ok'
 
 check "a false reply takes the other branch" \
-  "${launched}"$'program_started\t1\nmove\t3\ncan_move\t4\nturn_right\t7\n' "finished" 3 \
+  "${launched}"$'program_started\t1\nmove\t3\ncan_move\t4\nturn_right\t7\n@stdout_written\t9\tfinished\\n\n' "" 3 \
   'ok' 'ok' 'ok\tfalse' 'ok'
 
 check "an error reply stops the program with exit code 1" \
@@ -71,5 +75,9 @@ check "an error reply stops the program with exit code 1" \
 check "a done reply stops the program with exit code 0" \
   "${launched}"$'program_started\t1\nmove\t3\n' "" 0 \
   'ok' 'done'
+
+use_program prints
+check "each print is sent with its line" \
+  "${launched}"$'program_started\t1\n@stdout_written\t4\thi 1\\n\n@stdout_written\t8\tg1\\n\n@stdout_written\t9\ta b\n@stdout_written\t10\ttab\\tand back\\\\slash\nmove\t11\n@stdout_written\t11\tafter move\\n\n@stdout_written\t12\tsystem\\n\n@stdout_written\t14\t[\\n    1,\\n  2\\n]\\n\n' "to stderr" 0
 
 exit ${exit_code}

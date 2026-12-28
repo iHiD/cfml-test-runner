@@ -1,0 +1,101 @@
+/**
+ * Runs the student's main.cfs from the folder that bin/run-program.sh starts in.
+ *
+ * Each file in bin/worlds/ adds one programs feature, named by the file, and
+ * bin/run-program.sh announces a feature for each file. A feature file can add:
+ *
+ * - a function to __worldsInstrumenters, which gets main.cfs's parsed tree after
+ *   BoxLang has parsed the file and before it compiles it, and may change it;
+ * - a function to __worldsErrorHandlers, which gets an error that stopped the program;
+ * - a function to __worldsFinishers, which runs when the program ends without cliExit().
+ *
+ * main.cfs shares this file's variables scope, so the student's code can call the
+ * functions defined here and in bin/worlds/. Their names start with __worlds.
+ *
+ * BoxLang keeps the compiled class of main.cfs in BOXLANG_HOME, and a later run loads
+ * it without parsing the file again. Every run registers the interceptor, so the class
+ * in the cache is always the instrumented one.
+ */
+variables.__worldsInstrumenters = [];
+variables.__worldsErrorHandlers = [];
+variables.__worldsFinishers = [];
+variables.__worldsPipe = nullValue();
+variables.__worldsLastLine = 0;
+
+// Writes one event to the calls pipe: the fields joined by tabs, each escaped as the
+// pipe's format asks. Each write goes straight to the pipe, so events keep their order
+// with the world's calls, which Interop.cfc writes through its own stream.
+function __worldsSend() {
+    if ( isNull( variables.__worldsPipe ) ) {
+        var path = server.system.environment.INTEROP_CALLS ?: "";
+        if ( !len( path ) ) {
+            return;
+        }
+        variables.__worldsPipe = createObject( "java", "java.io.FileOutputStream" ).init( path );
+    }
+    var fields = [];
+    for ( var i = 1; i <= arguments.len(); i++ ) {
+        fields.append( __worldsEscape( arguments[ i ] ?: "" ) );
+    }
+    // The tracer drops a second @line_started for the line that is running, unless a print came between them.
+    if ( fields[ 1 ] == "@line_started" ) {
+        variables.__worldsLastLine = fields[ 2 ];
+    } else if ( fields[ 1 ] != "@variable_changed" ) {
+        variables.__worldsLastLine = 0;
+    }
+    variables.__worldsPipe.write( charsetDecode( fields.toList( char( 9 ) ) & char( 10 ), "utf-8" ) );
+}
+
+function __worldsEscape( value ) {
+    var text = toString( value );
+    text = replace( text, char( 92 ), char( 92 ) & char( 92 ), "all" );
+    text = replace( text, char( 9 ), char( 92 ) & "t", "all" );
+    text = replace( text, char( 10 ), char( 92 ) & "n", "all" );
+    return replace( text, char( 13 ), char( 92 ) & "r", "all" );
+}
+
+variables.__worldsMain = createObject( "java", "java.io.File" ).init( expandPath( "/main.cfs" ) ).getCanonicalPath();
+
+// Says whether a path names the student's main.cfs.
+function __worldsIsMain( path ) {
+    return createObject( "java", "java.io.File" ).init( toString( path ) ).getCanonicalPath() == variables.__worldsMain;
+}
+
+// An include takes a path relative to this file.
+for ( __worldsFeature in directoryList( getDirectoryFromPath( getCurrentTemplatePath() ) & "worlds", false, "name", "*.bxs", "name" ) ) {
+    include "worlds/" & __worldsFeature;
+}
+
+variables.__worldsReparsing = false;
+boxRegisterInterceptor( ( data ) => {
+    if ( variables.__worldsReparsing || !data.keyExists( "file" ) || isNull( data.file ) || !__worldsIsMain( data.file ) ) {
+        return;
+    }
+    // A file that didn't parse has nothing to change. BoxLang raises its syntax error.
+    if ( !data.result.isCorrect() ) {
+        return;
+    }
+    try {
+        for ( var instrument in variables.__worldsInstrumenters ) {
+            instrument( data.result.getRoot() );
+        }
+    } catch ( any e ) {
+        // If a change fails part way, BoxLang compiles the student's code as it is.
+        variables.__worldsReparsing = true;
+        data.result = new java:ortus.boxlang.compiler.parser.Parser().parse( createObject( "java", "java.io.File" ).init( variables.__worldsMain ) );
+        variables.__worldsReparsing = false;
+    }
+}, "onParse" );
+
+try {
+    include "/main.cfs";
+} catch ( any e ) {
+    for ( __worldsHandler in variables.__worldsErrorHandlers ) {
+        __worldsHandler( e );
+    }
+    rethrow;
+} finally {
+    for ( __worldsFinisher in variables.__worldsFinishers ) {
+        __worldsFinisher();
+    }
+}
