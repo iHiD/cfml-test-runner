@@ -54,7 +54,29 @@ The program's output, error output and exit code are BoxLang's own.
 The script keeps a BoxLang home directory in `<program-dir>/.boxlang`, so BoxLang compiles the program on the first run and reuses the compiled classes on later runs.
 `bin/run-program-tests.sh` tests the script with the program in `program-tests/maze`, and `bin/run-tests-in-docker.sh` runs it after the golden tests.
 
-`bin/run-program.sh` starts by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test` and `programs.stdout`, separated by tabs.
+`bin/run-program.sh` starts by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `programs.stdout` and one feature for each file in `bin/worlds/`, separated by tabs.
+A file named `structured_errors.bxs` adds `programs.structured_errors`.
+
+The script runs `bin/run-program.bxs`, which loads each file in `bin/worlds/` and then includes `main.cfs`.
+Before the include, it registers an interceptor for BoxLang's `onParse` event, which BoxLang announces after it parses a file and before it compiles it.
+The interceptor passes the parsed tree of `main.cfs` to each feature that changes it.
+If a change fails, BoxLang compiles the student's code as it is.
+BoxLang keeps the compiled class in `<program-dir>/.boxlang`, and every run registers the interceptor, so the cached class is always the changed one.
+
+### Structured errors
+
+`bin/run-program.bxs` catches an error that stops the program, and `bin/worlds/structured_errors.bxs` sends it as `@error_raised`.
+Then it writes the error's class and message to stderr, with a line for each frame in `main.cfs`, and exits with code 1.
+The message of a syntax error keeps BoxLang's form, `main.cfs: Line: 4 Col: 4`.
+When BoxLang prints an uncaught error itself, it also logs it with its Java stack to stdout, and the page would show that log as the program's output.
+
+- A syntax error comes from BoxLang's parser, with kind `syntax`, type `ParseException`, the line, `start_column` counted from 1, and the parser's whole message, with the code and a caret, as `raw`.
+- A runtime error has kind `runtime` and takes its line from the first frame of its stack in `main.cfs`.
+  Its type is the type the program gave to `throw()`, or the name of BoxLang's exception class, such as `KeyNotFoundException`.
+- Each frame of the stack in `main.cfs` follows as `@error_frame_added`, innermost first, with the function's name, or none at the top level.
+- A world's error reply and `cliExit()` stop the program without an error, as before.
+
+`bin/run-program-tests.sh` checks the events of the programs in `program-tests/runtime-error`, `program-tests/thrown-error` and `program-tests/syntax-error`.
 
 [test-runners]: https://github.com/exercism/docs/tree/main/building/tooling/test-runners
 [golden]: https://ro-che.info/articles/2017-12-04-golden-tests
