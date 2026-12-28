@@ -1,0 +1,50 @@
+program_started	1
+@line_started	12
+@variable_changed	3	steps	1
+@line_started	4
+@variable_changed	4	done	0
+@line_started	5
+can_move	5
+@line_started	6
+move	6
+move	6
+@line_started	7
+@variable_changed	7	done	1
+@line_started	5
+@line_started	9
+@variable_changed	12	walked	1
+@line_started	13
+@variable_changed	13	names	["a"]
+@line_started	14
+@variable_changed	14	names	["a", "b"]
+@line_started	15
+@variable_changed	15	i	1
+@line_started	16
+@variable_changed	16	total	2
+@line_started	15
+@variable_changed	15	i	2
+@line_started	16
+@variable_changed	16	total	4
+@line_started	15
+@variable_changed	15	i	3
+@line_started	18
+@variable_changed	18	n	"a"
+turn_left	18
+@variable_changed	18	n	"b"
+turn_left	18
+@line_started	19
+turn_right	19
+@line_started	20
+@variable_changed	20	double	function
+@line_started	21
+@variable_changed	20	x	4
+@line_started	20
+@variable_changed	21	d	8
+@line_started	22
+@variable_changed	22	s	{A: 1}
+@line_started	23
+@variable_changed	23	s	{A: 1, B: "two"}
+@line_started	24
+@variable_changed	24	k	0
+@line_started	25
+@variable_changed	25	k	1
