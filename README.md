@@ -54,7 +54,28 @@ The program's output, error output and exit code are BoxLang's own.
 The script keeps a BoxLang home directory in `<program-dir>/.boxlang`, so BoxLang compiles the program on the first run and reuses the compiled classes on later runs.
 `bin/run-program-tests.sh` tests the script with the program in `program-tests/maze`, and `bin/run-tests-in-docker.sh` runs it after the golden tests.
 
-`bin/run-program.sh` starts by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test` and `programs.stdout`, separated by tabs.
+`bin/run-program.sh` starts by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `programs.stdout` and one feature for each file in `bin/worlds/`, separated by tabs.
+A file named `stdout_per_line.bxs` adds `programs.stdout_per_line`.
+
+The script runs `bin/run-program.bxs`, which loads each file in `bin/worlds/` and then includes `main.cfs`.
+Before the include, it registers an interceptor for BoxLang's `onParse` event, which BoxLang announces after it parses a file and before it compiles it.
+The interceptor passes the parsed tree of `main.cfs` to each feature that changes it.
+If a change fails, BoxLang compiles the student's code as it is.
+BoxLang keeps the compiled class in `<program-dir>/.boxlang`, and every run registers the interceptor, so the cached class is always the changed one.
+
+### Stdout per line
+
+`bin/worlds/stdout_per_line.bxs` wraps each call in `main.cfs` to `println`, `print`, `writeOutput`, `echo`, `systemOutput`, `writeDump` or `dump`.
+Before the call runs, the wrapper points the request's output at a buffer.
+Once the call returns, it sends what the call printed as `@stdout_written`, with the call's line, in place of the output.
+
+- A print inside another print's arguments, as in `println( greet() )` where `greet()` prints, sends its own text with its own line first.
+- `writeOutput` text is sent straight away, so it keeps its order with the world's calls.
+  Without this feature, BoxLang holds it until the end of the run.
+- `systemOutput( text, true, true )` writes to stderr, and stays there.
+- Writes that bypass these functions go to stdout as before.
+
+`bin/run-program-tests.sh` checks the events of the program in `program-tests/prints`.
 
 [test-runners]: https://github.com/exercism/docs/tree/main/building/tooling/test-runners
 [golden]: https://ro-che.info/articles/2017-12-04-golden-tests
