@@ -2,7 +2,10 @@
  * programs.structured_errors
  *
  * Sends an error that stops the program as @error_raised, with each frame of its stack
- * in main.cfs as @error_frame_added, before BoxLang prints it and exits with code 1.
+ * in main.cfs as @error_frame_added. Then it writes the error's class and message to
+ * stderr, with a line for each frame, and exits with code 1. When BoxLang prints an
+ * uncaught error itself, it also logs it with its Java stack to stdout, and the page
+ * would show that log as the program's output.
  *
  * A syntax error comes from BoxLang's parser, with the line and column of each issue.
  * A runtime error takes its line from the first frame in main.cfs. Its type is the type
@@ -10,6 +13,22 @@
  * KeyNotFoundException.
  */
 function __worldsReportError( e ) {
+    __worldsSendError( e );
+    var stderr = createObject( "java", "java.lang.System" ).err;
+    stderr.println( e.getClass().getName() & ": " & e.message );
+    for ( var frame in e.tagContext ) {
+        if ( __worldsIsMain( frame.template ) ) {
+            stderr.println( "    at main.cfs:" & frame.line & ( len( frame.function ?: "" ) ? " in " & frame.function & "()" : "" ) );
+        }
+    }
+    stderr.flush();
+    for ( var finish in variables.__worldsFinishers ) {
+        finish();
+    }
+    cliExit( 1 );
+}
+
+function __worldsSendError( e ) {
     var name = e.getClass().getSimpleName();
     if ( name == "ParseException" && e.hasIssues() ) {
         for ( var issue in e.getIssues() ) {

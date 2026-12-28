@@ -65,7 +65,10 @@ BoxLang keeps the compiled class in `<program-dir>/.boxlang`, and every run regi
 
 ### Structured errors
 
-`bin/run-program.bxs` catches an error that stops the program, and `bin/worlds/structured_errors.bxs` sends it as `@error_raised` before BoxLang prints it and exits with code 1.
+`bin/run-program.bxs` catches an error that stops the program, and `bin/worlds/structured_errors.bxs` sends it as `@error_raised`.
+Then it writes the error's class and message to stderr, with a line for each frame in `main.cfs`, and exits with code 1.
+The message of a syntax error keeps BoxLang's form, `main.cfs: Line: 4 Col: 4`.
+When BoxLang prints an uncaught error itself, it also logs it with its Java stack to stdout, and the page would show that log as the program's output.
 
 - A syntax error comes from BoxLang's parser, with kind `syntax`, type `ParseException`, the line, `start_column` counted from 1, and the parser's whole message, with the code and a caret, as `raw`.
 - A runtime error has kind `runtime` and takes its line from the first frame of its stack in `main.cfs`.
