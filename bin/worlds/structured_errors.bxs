@@ -1,0 +1,42 @@
+/**
+ * programs.structured_errors
+ *
+ * Sends an error that stops the program as @error_raised, with each frame of its stack
+ * in main.cfs as @error_frame_added, before BoxLang prints it and exits with code 1.
+ *
+ * A syntax error comes from BoxLang's parser, with the line and column of each issue.
+ * A runtime error takes its line from the first frame in main.cfs. Its type is the type
+ * the student gave to throw(), or the name of BoxLang's exception class, such as
+ * KeyNotFoundException.
+ */
+function __worldsReportError( e ) {
+    var name = e.getClass().getSimpleName();
+    if ( name == "ParseException" && e.hasIssues() ) {
+        for ( var issue in e.getIssues() ) {
+            var start = issue.getPosition().getStart();
+            var lines = issue.getMessage().listToArray( char( 10 ) );
+            var fields = [ "@error_raised", "syntax", start.getLine(), name, lines[ 1 ], "start_column", start.getColumn() + 1 ];
+            var source = issue.getPosition().getSource();
+            if ( !isNull( source ) && !__worldsIsMain( source.toString() ) ) {
+                fields.append( [ "file", listLast( source.toString(), "/" ) ], true );
+            }
+            fields.append( [ "raw", issue.getMessage() ], true );
+            __worldsSend( argumentCollection = fields );
+        }
+        return;
+    }
+
+    var frames = [];
+    for ( var frame in e.tagContext ) {
+        if ( __worldsIsMain( frame.template ) ) {
+            frames.append( frame );
+        }
+    }
+    var type = name == "CustomException" ? e.type : name;
+    __worldsSend( "@error_raised", "runtime", frames.len() ? frames[ 1 ].line : "", type, e.message );
+    for ( var frame in frames ) {
+        __worldsSend( "@error_frame_added", frame.line, "main.cfs", frame.function ?: "" );
+    }
+}
+
+variables.__worldsErrorHandlers.append( __worldsReportError );

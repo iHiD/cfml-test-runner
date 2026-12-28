@@ -1,0 +1,4 @@
+include "maze.cfs";
+
+move();
+x = ( 1 + ;

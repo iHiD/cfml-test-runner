@@ -1,0 +1,3 @@
+include "maze.cfs";
+
+throw( type = "TooFar", message = "went too far" );

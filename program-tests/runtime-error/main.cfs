@@ -1,0 +1,8 @@
+include "maze.cfs";
+
+function boom( n ) {
+    return n / 0;
+}
+
+move();
+x = boom( 2 );

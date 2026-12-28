@@ -23,11 +23,18 @@ if [[ $# -lt 1 || -z "$1" ]]; then
   exit 1
 fi
 
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 # The program inherits this open end of the calls pipe, so a caller that reads
 # the pipe until it closes also reads the program's calls.
+# Each file in bin/worlds/ adds the programs feature it is named after.
 if [ -n "${INTEROP_CALLS:-}" ]; then
     exec 9> "${INTEROP_CALLS}"
-    printf '@launched\ttests.results_per_test\tprograms.stdout\n' >&9
+    features=$'tests.results_per_test\tprograms.stdout'
+    for feature in "${script_dir}"/worlds/*.bxs; do
+        [[ -e "${feature}" ]] && features+=$'\tprograms.'"$(basename "${feature}" .bxs)"
+    done
+    printf '@launched\t%s\n' "${features}" >&9
 fi
 
 input_dir="$(realpath "$1")"
@@ -45,4 +52,5 @@ fi
 echo "127.0.0.1 ${HOSTNAME:-localhost}" > "${BOXLANG_HOME}/hosts"
 export JAVA_OPTS="-Djdk.net.hosts.file=${BOXLANG_HOME}/hosts"
 
-exec boxlang main.cfs
+# bin/run-program.bxs runs main.cfs, with the features in bin/worlds/.
+exec boxlang "${script_dir}/run-program.bxs"
