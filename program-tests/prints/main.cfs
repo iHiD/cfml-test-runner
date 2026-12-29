@@ -1,0 +1,14 @@
+include "maze.cfs";
+
+function greet( n ) {
+    println( "hi #n#" );
+    return "g#n#";
+}
+
+println( greet( 1 ) );
+print( "a", "b" );
+writeOutput( "tab" & chr( 9 ) & "and back\slash" );
+move(); println( "after move" );
+systemOutput( "system", true );
+systemOutput( "to stderr", true, true );
+println( [ 1, 2 ] );

@@ -1,0 +1,88 @@
+/**
+ * programs.stdout_per_line
+ *
+ * Changes main.cfs's parsed tree so that each call to a print function sends what it
+ * printed, with the call's line, as @stdout_written in place of the output. For example
+ * `println( x );` on line 9 runs as `__worldsPrinted( 9, __worldsCapture(), println( x ) );`.
+ * __worldsCapture() points the request's output at a buffer before the print runs, and
+ * __worldsPrinted() sends what the buffer holds once it has returned. A print inside the
+ * arguments of another, as in `println( greet() )` where greet() prints, sends its own
+ * text with its own line first.
+ */
+variables.__worldsPrintFunctions = "println,print,writeOutput,echo,systemOutput,writeDump,dump";
+variables.__worldsOutput = {
+    depth: 0,
+    original: nullValue(),
+    buffer: createObject( "java", "java.io.ByteArrayOutputStream" ).init()
+};
+variables.__worldsOutput.stream = createObject( "java", "java.io.PrintStream" ).init( variables.__worldsOutput.buffer, true, "UTF-8" );
+
+function __worldsCapture() {
+    var output = variables.__worldsOutput;
+    var context = getBoxContext().getRequestContext();
+    if ( output.depth == 0 ) {
+        // writeOutput() keeps its text in the request's buffer, so earlier text goes out first.
+        context.flushBuffer( true );
+        output.original = context.getOut();
+        context.setOut( output.stream );
+    }
+    output.depth++;
+}
+
+function __worldsPrinted( required numeric line, ignored, value ) {
+    var output = variables.__worldsOutput;
+    var context = getBoxContext().getRequestContext();
+    context.flushBuffer( true );
+    output.stream.flush();
+    var text = output.buffer.toString( "UTF-8" );
+    output.buffer.reset();
+    output.depth--;
+    if ( output.depth <= 0 ) {
+        output.depth = 0;
+        context.setOut( output.original );
+    }
+    if ( len( text ) ) {
+        __worldsSend( "@stdout_written", line, text );
+    }
+    if ( !isNull( arguments.value ) ) {
+        return arguments.value;
+    }
+}
+
+// If an error stops a print part way, what it printed goes to stdout.
+variables.__worldsFinishers.append( () => {
+    var output = variables.__worldsOutput;
+    if ( output.depth > 0 ) {
+        var context = getBoxContext().getRequestContext();
+        context.flushBuffer( true );
+        output.stream.flush();
+        output.depth = 0;
+        context.setOut( output.original );
+        output.original.print( output.buffer.toString( "UTF-8" ) );
+        output.buffer.reset();
+    }
+} );
+
+variables.__worldsStdoutParser = new java:ortus.boxlang.compiler.parser.Parser();
+
+function __worldsInstrumentStdout( root ) {
+    var invocation = createObject( "java", "ortus.boxlang.compiler.ast.expression.BoxFunctionInvocation" ).getClass();
+    for ( var call in root.getDescendantsOfType( invocation ) ) {
+        if ( !listFindNoCase( variables.__worldsPrintFunctions, call.getName() ) || isNull( call.getPosition() ) ) {
+            continue;
+        }
+        var line = call.getPosition().getStart().getLine();
+        // The original call moves inside the new one, and the node it was becomes __worldsPrinted.
+        var wrapper = variables.__worldsStdoutParser.parseExpression( "__worldsPrinted( #line#, __worldsCapture(), #call.getName()#() )" ).getRoot();
+        var wrapped = wrapper.getArguments();
+        var original = wrapped[ 3 ].getValue();
+        original.setArguments( call.getArguments() );
+        for ( var node in wrapper.getDescendants() ) {
+            node.setPosition( call.getPosition() );
+        }
+        call.setName( "__worldsPrinted" );
+        call.setArguments( wrapped );
+    }
+}
+
+variables.__worldsInstrumenters.append( __worldsInstrumentStdout );

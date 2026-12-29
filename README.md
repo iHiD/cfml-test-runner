@@ -55,7 +55,7 @@ The script keeps a BoxLang home directory in `<program-dir>/.boxlang`, so BoxLan
 `bin/run-program-tests.sh` tests the script with the program in `program-tests/maze`, and `bin/run-tests-in-docker.sh` runs it after the golden tests.
 
 `bin/run-program.sh` starts by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `programs.stdout` and one feature for each file in `bin/worlds/`, separated by tabs.
-A file named `executed_lines.bxs` adds `programs.executed_lines`.
+A file named `executed_lines.bxs` adds `programs.executed_lines`, `stdout_per_line.bxs` adds `programs.stdout_per_line`, and `structured_errors.bxs` adds `programs.structured_errors`.
 
 The script runs `bin/run-program.bxs`, which loads each file in `bin/worlds/` and then includes `main.cfs`.
 Before the include, it registers an interceptor for BoxLang's `onParse` event, which BoxLang announces after it parses a file and before it compiles it.
@@ -78,6 +78,35 @@ Every inserted node takes the position of the statement it traces, so no line mo
 - After 10,000 lines the program sends `@lines_stopped` and no more lines or variables.
 
 `bin/run-program-tests.sh` checks the events of the program in `program-tests/lines`, whose expected events are in `expected-calls.txt` there.
+
+### Stdout per line
+
+`bin/worlds/stdout_per_line.bxs` wraps each call in `main.cfs` to `println`, `print`, `writeOutput`, `echo`, `systemOutput`, `writeDump` or `dump`.
+Before the call runs, the wrapper points the request's output at a buffer.
+Once the call returns, it sends what the call printed as `@stdout_written`, with the call's line, in place of the output.
+
+- A print inside another print's arguments, as in `println( greet() )` where `greet()` prints, sends its own text with its own line first.
+- `writeOutput` text is sent straight away, so it keeps its order with the world's calls.
+  Without this feature, BoxLang holds it until the end of the run.
+- `systemOutput( text, true, true )` writes to stderr, and stays there.
+- Writes that bypass these functions go to stdout as before.
+
+`bin/run-program-tests.sh` checks the events of the program in `program-tests/prints`.
+
+### Structured errors
+
+`bin/run-program.bxs` catches an error that stops the program, and `bin/worlds/structured_errors.bxs` sends it as `@error_raised`.
+Then it writes the error's class and message to stderr, with a line for each frame in `main.cfs`, and exits with code 1.
+The message of a syntax error keeps BoxLang's form, `main.cfs: Line: 4 Col: 4`.
+When BoxLang prints an uncaught error itself, it also logs it with its Java stack to stdout, and the page would show that log as the program's output.
+
+- A syntax error comes from BoxLang's parser, with kind `syntax`, type `ParseException`, the line, `start_column` counted from 1, and the parser's whole message, with the code and a caret, as `raw`.
+- A runtime error has kind `runtime` and takes its line from the first frame of its stack in `main.cfs`.
+  Its type is the type the program gave to `throw()`, or the name of BoxLang's exception class, such as `KeyNotFoundException`.
+- Each frame of the stack in `main.cfs` follows as `@error_frame_added`, innermost first, with the function's name, or none at the top level.
+- A world's error reply and `cliExit()` stop the program without an error, as before.
+
+`bin/run-program-tests.sh` checks the events of the programs in `program-tests/runtime-error`, `program-tests/thrown-error` and `program-tests/syntax-error`.
 
 [test-runners]: https://github.com/exercism/docs/tree/main/building/tooling/test-runners
 [golden]: https://ro-che.info/articles/2017-12-04-golden-tests
